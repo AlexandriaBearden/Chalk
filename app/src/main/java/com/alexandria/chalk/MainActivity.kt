@@ -2,6 +2,7 @@ package com.alexandria.chalk
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -34,12 +35,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -56,6 +59,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,6 +70,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,26 +100,31 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
 
                 val database = remember {
-                    ChalkDatabase.getDatabase(context)
+                    (context.applicationContext as ChalkApplication).database
                 }
 
                 val savedGymDao = remember {
                     database.savedGymDao()
                 }
 
-                var currentScreen by remember {
+                var currentScreen by rememberSaveable {
                     mutableStateOf(ChalkScreen.LANDING)
                 }
 
                 val coroutineScope = rememberCoroutineScope()
 
-                var selectedWorkoutOptions by remember {
-                    mutableStateOf(setOf<String>())
+                val profileStore = remember { ProfileStore(context.applicationContext) }
+                var profile by remember { mutableStateOf(profileStore.load()) }
+                var selectedWorkoutOptions by rememberSaveable {
+                    mutableStateOf(ArrayList(profile.options))
                 }
 
-                var selectedDestination by remember {
+                var selectedDestination by rememberSaveable {
                     mutableStateOf("")
                 }
+
+                var showMap by rememberSaveable { mutableStateOf(false) }
+                var selectedPin by rememberSaveable { mutableStateOf<String?>(null) }
 
                 val savedGyms by savedGymDao
                     .getAllSavedGyms()
@@ -124,14 +134,28 @@ class MainActivity : ComponentActivity() {
                     .map { gym -> gym.name }
                     .toSet()
 
-                var selectedGym by remember {
-                    mutableStateOf<Gym?>(null)
+                var selectedGymName by rememberSaveable {
+                    mutableStateOf<String?>(null)
                 }
+
+                var detailsOrigin by rememberSaveable {
+                    mutableStateOf(ChalkScreen.RESULTS)
+                }
+                val goBack: () -> Unit = {
+                    currentScreen = if (currentScreen == ChalkScreen.DETAILS) {
+                        detailsOrigin
+                    } else ChalkScreen.HOME
+                }
+                BackHandler(
+                    enabled = currentScreen != ChalkScreen.LANDING && currentScreen != ChalkScreen.HOME,
+                    onBack = goBack
+                )
 
                 val gyms = listOf(
                     Gym(
                         name = "Iron House Fitness",
                         location = "Downtown Austin",
+                        area = AustinArea.DOWNTOWN,
                         rating = 4.8,
                         distanceMiles = 0.7,
                         dayPassPrice = 20,
@@ -152,6 +176,7 @@ class MainActivity : ComponentActivity() {
                     Gym(
                         name = "Form Pilates Studio",
                         location = "South Congress",
+                        area = AustinArea.SOUTH,
                         rating = 4.9,
                         distanceMiles = 1.3,
                         dayPassPrice = 28,
@@ -172,6 +197,7 @@ class MainActivity : ComponentActivity() {
                     Gym(
                         name = "District Training Club",
                         location = "East Austin",
+                        area = AustinArea.EAST,
                         rating = 4.6,
                         distanceMiles = 2.1,
                         dayPassPrice = 18,
@@ -192,6 +218,7 @@ class MainActivity : ComponentActivity() {
                     Gym(
                         name = "Sol Wellness",
                         location = "West Austin",
+                        area = AustinArea.WEST,
                         rating = 4.7,
                         distanceMiles = 3.4,
                         dayPassPrice = 30,
@@ -213,6 +240,7 @@ class MainActivity : ComponentActivity() {
                     Gym(
                         name = "Forge Strength Lab",
                         location = "North Austin",
+                        area = AustinArea.NORTH,
                         rating = 4.5,
                         distanceMiles = 4.2,
                         dayPassPrice = 15,
@@ -230,112 +258,119 @@ class MainActivity : ComponentActivity() {
                     )
                 )
 
+                val messages = remember { SnackbarHostState() }
+                fun removeSaved(name: String) {
+                    val entity = savedGyms.firstOrNull { it.name == name } ?: return
+                    coroutineScope.launch { removeWithUndo(savedGymDao, entity, messages) }
+                }
+                fun toggleSaved(name: String) {
+                    if (name in savedGymNames) return removeSaved(name)
+                    val gym = gyms.firstOrNull { it.name == name } ?: return
+                    coroutineScope.launch {
+                        savedGymDao.saveGym(SavedGymEntity(gym.name, gym.location))
+                    }
+                }
+
                 Scaffold(
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    snackbarHost = { RemovalMessage(messages, currentScreen) }
                 ) { innerPadding ->
-                    when (currentScreen) {
-                        ChalkScreen.LANDING -> {
-                            ChalkLandingScreen(
-                                onFinished = {
-                                    currentScreen = ChalkScreen.HOME
-                                }
-                            )
-                        }
-
-                        ChalkScreen.HOME -> {
-                            ChalkHomeScreen(
-                                modifier = Modifier.padding(innerPadding),
-                                onFindGyms = { destination, selectedOptions ->
-                                    selectedDestination = destination
-                                    selectedWorkoutOptions = selectedOptions
-                                    currentScreen = ChalkScreen.RESULTS
-                                },
-                                onSavedGymsClick = {
-                                    currentScreen = ChalkScreen.SAVED
-                                }
-                            )
-                        }
-
-                        ChalkScreen.RESULTS -> {
-                            GymResultsScreen(
-                                gyms = gyms,
-                                destination = selectedDestination,
-                                selectedOptions = selectedWorkoutOptions,
-                                savedGymNames = savedGymNames,
-                                onSaveGym = { gymName ->
-                                    coroutineScope.launch {
-                                        if (gymName in savedGymNames) {
-                                            savedGyms
-                                                .firstOrNull { it.name == gymName }
-                                                ?.let { savedGymDao.deleteGym(it) }
-                                        } else {
-                                            gyms
-                                                .firstOrNull { it.name == gymName }
-                                                ?.let { gym ->
-                                                    savedGymDao.saveGym(
-                                                        SavedGymEntity(
-                                                            name = gym.name,
-                                                            location = gym.location
-                                                        )
-                                                    )
-                                                }
-                                        }
+                    ScreenTransition(currentScreen) { screen ->
+                        when (screen) {
+                            ChalkScreen.LANDING -> {
+                                ChalkLandingScreen(
+                                    onFinished = {
+                                        currentScreen = ChalkScreen.HOME
                                     }
-                                },
-                                onBack = {
-                                    currentScreen = ChalkScreen.HOME
-                                },
-                                onGymClick = { gym ->
-                                    selectedGym = gym
-                                    currentScreen = ChalkScreen.DETAILS
-                                },
-                                modifier = Modifier.padding(innerPadding)
-                            )
-                        }
+                                )
+                            }
 
-                        ChalkScreen.DETAILS -> {
-                            selectedGym?.let { gym ->
-                                GymDetailsScreen(
-                                    gym = gym,
-                                    isSaved = gym.name in savedGymNames,
-                                    onSaveClick = {
-                                        coroutineScope.launch {
-                                            if (gym.name in savedGymNames) {
-                                                savedGyms
-                                                    .firstOrNull { it.name == gym.name }
-                                                    ?.let { savedGymDao.deleteGym(it) }
-                                            } else {
-                                                savedGymDao.saveGym(
-                                                    SavedGymEntity(
-                                                        name = gym.name,
-                                                        location = gym.location
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onBack = {
+                            ChalkScreen.HOME -> {
+                                ChalkHomeScreen(
+                                    limits = profile.limits,
+                                    onProfileClick = { currentScreen = ChalkScreen.PROFILE },
+                                    modifier = Modifier.padding(innerPadding),
+                                    destination = selectedDestination,
+                                    selected = selectedWorkoutOptions.toSet(),
+                                    onDestinationChange = { selectedDestination = it },
+                                    onSelectionChange = { selectedWorkoutOptions = ArrayList(it) },
+                                    onFindGyms = {
+                                        selectedDestination = selectedDestination.trim()
+                                        selectedPin = null
+                                        showMap = false
                                         currentScreen = ChalkScreen.RESULTS
+                                    },
+                                    onSavedGymsClick = {
+                                        currentScreen = ChalkScreen.SAVED
+                                    }
+                                )
+                            }
+
+                            ChalkScreen.RESULTS -> {
+                                GymResultsScreen(
+                                    showMap = showMap,
+                                    selectedPin = selectedPin,
+                                    onMapChange = { showMap = it },
+                                    onPinChange = { selectedPin = it },
+                                    gyms = gyms.filter(profile::accepts),
+                                    selectedOptions = selectedWorkoutOptions.toSet(),
+                                    savedGymNames = savedGymNames,
+                                    onSaveGym = { toggleSaved(it) },
+                                    onBack = goBack,
+                                    onGymClick = { gym ->
+                                        detailsOrigin = currentScreen
+                                        selectedGymName = gym.name
+                                        currentScreen = ChalkScreen.DETAILS
                                     },
                                     modifier = Modifier.padding(innerPadding)
                                 )
                             }
-                        }
 
-                        ChalkScreen.SAVED -> {
-                            SavedGymsScreen(
-                                gyms = gyms.filter { gym ->
-                                    gym.name in savedGymNames
-                                                   },
-                                onGymClick = { gym ->
-                                    selectedGym = gym
-                                    currentScreen = ChalkScreen.DETAILS
-                                },
-                                onBack = {
-                                    currentScreen = ChalkScreen.HOME
-                                },
-                                modifier = Modifier.padding(innerPadding)
-                            )
+                            ChalkScreen.DETAILS -> {
+                                gyms.firstOrNull { it.name == selectedGymName }?.let { gym ->
+                                    GymDetailsScreen(
+                                        gym = gym,
+                                        isSaved = gym.name in savedGymNames,
+                                        onSaveClick = { toggleSaved(gym.name) },
+                                        onBack = goBack,
+                                        modifier = Modifier.padding(innerPadding)
+                                    )
+                                }
+                            }
+
+                            ChalkScreen.PROFILE -> {
+                                ProfileScreen(
+                                    profile = profile,
+                                    update = { edit ->
+                                        val next = edit(profile)
+                                        if (profile.options != next.options) {
+                                            selectedWorkoutOptions = ArrayList(next.options)
+                                        }
+                                        profileStore.save(next)
+                                        profile = next
+                                    },
+                                    search = { currentScreen = ChalkScreen.HOME },
+                                    saved = { currentScreen = ChalkScreen.SAVED },
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                            }
+
+                            ChalkScreen.SAVED -> {
+                                SavedGymsScreen(
+                                    onProfileClick = { currentScreen = ChalkScreen.PROFILE },
+                                    gyms = gyms.filter { gym ->
+                                        gym.name in savedGymNames
+                                    },
+                                    onRemove = { removeSaved(it.name) },
+                                    onGymClick = { gym ->
+                                        detailsOrigin = currentScreen
+                                        selectedGymName = gym.name
+                                        currentScreen = ChalkScreen.DETAILS
+                                    },
+                                    onBack = goBack,
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                            }
                         }
                     }
                 }
@@ -349,22 +384,9 @@ enum class ChalkScreen {
     HOME,
     RESULTS,
     DETAILS,
+    PROFILE,
     SAVED
 }
-
-data class Gym(
-    val name: String,
-    val location: String,
-
-    val rating: Double,
-    val distanceMiles: Double,
-
-    val dayPassPrice: Int,
-    val isOpen: Boolean,
-
-    val workoutTypes: List<String>,
-    val amenities: List<String>
-)
 
 @Composable
 fun ChalkLandingScreen(
@@ -425,12 +447,19 @@ fun ChalkLandingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Image(
+                    painter = painterResource(R.drawable.chalk_stroke),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(MaterialTheme.colorScheme.secondary)
+                )
+                Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "CHALK",
-                    fontSize = 42.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 8.sp,
-                    color = MaterialTheme.colorScheme.primary
+                    text = "Chalk",
+                    style = MaterialTheme.typography.displayLarge,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
 
                 Spacer(modifier = Modifier.height(18.dp))
@@ -536,354 +565,6 @@ fun LandingAtmosphere() {
     }
 }
 
-@Composable
-fun ChalkHomeScreen(
-    modifier: Modifier = Modifier,
-    onFindGyms: (String, Set<String>) -> Unit,
-    onSavedGymsClick: () -> Unit,
-    onProfileClick: () -> Unit = {}
-) {
-    val workoutOptions = listOf(
-        "Strength",
-        "Pilates",
-        "Yoga",
-        "Cardio",
-        "CrossFit",
-        "Group Classes",
-        "Day Pass",
-        "Showers"
-    )
-
-    var selectedOptions by remember {
-        mutableStateOf(setOf<String>())
-    }
-
-    var destination by remember {
-        mutableStateOf("")
-    }
-
-    val canSearch =
-        destination.isNotBlank() && selectedOptions.isNotEmpty()
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(
-                    start = 22.dp,
-                    end = 22.dp,
-                    top = 18.dp,
-                    bottom = 28.dp
-                )
-        ) {
-            HomeHeader(
-                onProfileClick = onProfileClick
-            )
-
-            Spacer(modifier = Modifier.height(34.dp))
-
-            Text(
-                text = "Find the right gym,\nwherever you travel.",
-                style = MaterialTheme.typography.displayMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "Search by destination, then tell Chalk what matters for this workout.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(0.92f)
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            HomeSectionLabel(
-                text = "DESTINATION"
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            OutlinedTextField(
-                value = destination,
-                onValueChange = { newDestination ->
-                    destination = newDestination
-                },
-                placeholder = {
-                    Text(
-                        text = "Austin, TX",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.LocationOn,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                },
-                trailingIcon = {
-                    if (destination.isNotBlank()) {
-                        IconButton(
-                            onClick = {
-                                destination = ""
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Clear destination",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-            )
-
-            Spacer(modifier = Modifier.height(30.dp))
-
-            HomeSectionLabel(
-                text = "WORKOUT PREFERENCES"
-            )
-
-            Spacer(modifier = Modifier.height(7.dp))
-
-            Text(
-                text = "Choose everything you want your recommendation to include.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            workoutOptions.chunked(2).forEachIndexed { index, rowOptions ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    rowOptions.forEach { option ->
-                        PreferenceTile(
-                            text = option,
-                            isSelected = option in selectedOptions,
-                            onClick = {
-                                selectedOptions =
-                                    if (option in selectedOptions) {
-                                        selectedOptions - option
-                                    } else {
-                                        selectedOptions + option
-                                    }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                if (index != workoutOptions.chunked(2).lastIndex) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-            }
-
-            AnimatedVisibility(
-                visible = selectedOptions.isNotEmpty()
-            ) {
-                Text(
-                    text = "${selectedOptions.size} selected",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 14.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            Button(
-                onClick = {
-                    onFindGyms(
-                        destination.trim(),
-                        selectedOptions
-                    )
-                },
-                enabled = canSearch,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    modifier = Modifier.size(19.dp)
-                )
-
-                Spacer(modifier = Modifier.width(9.dp))
-
-                Text(
-                    text = "Find My Gym",
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-
-            if (!canSearch) {
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = when {
-                        destination.isBlank() && selectedOptions.isEmpty() ->
-                            "Add a destination and at least one preference."
-
-                        destination.isBlank() ->
-                            "Add your destination to continue."
-
-                        else ->
-                            "Choose at least one workout preference."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        ChalkBottomNavigation(
-            selectedItem = ChalkBottomNavItem.SEARCH,
-            onSearchClick = {},
-            onSavedClick = onSavedGymsClick,
-            onProfileClick = onProfileClick
-        )
-    }
-}
-
-@Composable
-fun PreferenceTile(
-    text: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .height(52.dp)
-            .animateContentSize(),
-        shape = MaterialTheme.shapes.small,
-        color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outline
-            }
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 13.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = if (isSelected) {
-                    Icons.Outlined.CheckCircle
-                } else {
-                    Icons.Outlined.RadioButtonUnchecked
-                },
-                contentDescription = null,
-                tint = if (isSelected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(18.dp)
-            )
-
-            Spacer(modifier = Modifier.width(9.dp))
-
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (isSelected) {
-                    FontWeight.SemiBold
-                } else {
-                    FontWeight.Normal
-                },
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-fun HomeHeader(
-    onProfileClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "CHALK",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 3.sp,
-            color = MaterialTheme.colorScheme.primary
-        )
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        Surface(
-            onClick = onProfileClick,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outline
-            ),
-            modifier = Modifier.size(40.dp)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Person,
-                    contentDescription = "Profile",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun HomeSectionLabel(
-    text: String
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.1.sp,
-        color = MaterialTheme.colorScheme.primary
-    )
-}
-
 enum class ChalkBottomNavItem {
     SEARCH,
     SAVED,
@@ -925,7 +606,7 @@ fun ChalkBottomNavigation(
                 onClick = onSavedClick,
                 icon = {
                     Icon(
-                        imageVector = Icons.Outlined.FavoriteBorder,
+                        imageVector = Icons.Outlined.BookmarkBorder,
                         contentDescription = "Saved"
                     )
                 },
@@ -958,7 +639,7 @@ private fun chalkNavigationItemColors() =
     NavigationBarItemDefaults.colors(
         selectedIconColor = MaterialTheme.colorScheme.primary,
         selectedTextColor = MaterialTheme.colorScheme.primary,
-        indicatorColor = MaterialTheme.colorScheme.background,
+        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -966,34 +647,18 @@ private fun chalkNavigationItemColors() =
 @Composable
 fun GymResultsScreen(
     gyms: List<Gym>,
-    destination: String,
     selectedOptions: Set<String>,
     savedGymNames: Set<String>,
     onSaveGym: (String) -> Unit,
     onGymClick: (Gym) -> Unit,
+    showMap: Boolean,
+    onMapChange: (Boolean) -> Unit,
+    selectedPin: String?,
+    onPinChange: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val rankedGyms = gyms
-        .map { gym ->
-            val allFeatures = gym.workoutTypes + gym.amenities
-
-            val matchCount = selectedOptions.count { selectedOption ->
-                selectedOption in allFeatures
-            }
-
-            gym to matchCount
-        }
-        .filter { (_, matchCount) ->
-            matchCount > 0
-        }
-        .sortedWith(
-            compareByDescending<Pair<Gym, Int>> { (_, matchCount) ->
-                matchCount
-            }.thenByDescending { (gym, _) ->
-                gym.rating
-            }
-        )
+    val rankedGyms = rankGyms(gyms, selectedOptions)
 
     val topRecommendation = rankedGyms.firstOrNull()
     val additionalGyms = rankedGyms.drop(1)
@@ -1014,22 +679,10 @@ fun GymResultsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(
-                    onClick = onBack,
-                    contentPadding = PaddingValues(
-                        horizontal = 4.dp,
-                        vertical = 4.dp
-                    )
-                ) {
-                    Text(
-                        text = "←",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
+                BackButton(onBack)
 
                 Text(
-                    text = "Gyms in $destination",
+                    text = "Austin, TX · Demo",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
@@ -1090,6 +743,7 @@ fun GymResultsScreen(
             )
         }
 
+        if (rankedGyms.isNotEmpty()) MapSwitch(showMap, onMapChange)
         if (rankedGyms.isEmpty()) {
             Column(
                 modifier = Modifier
@@ -1106,7 +760,7 @@ fun GymResultsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Try refining your preferences or broadening the destination.",
+                    text = "Try another workout or adjust your budget and radius in Profile.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1120,6 +774,8 @@ fun GymResultsScreen(
                     Text("Refine Search")
                 }
             }
+        } else if (showMap) {
+            GymMapResults(rankedGyms.map { it.first }, selectedPin, onPinChange, onGymClick)
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -1212,7 +868,7 @@ fun GymResultCard(
     val matchPercentage = if (selectedOptions.isNotEmpty()) {
         (matchCount * 100) / selectedOptions.size
     } else {
-        0
+        100
     }
 
     val recommendationReasons = buildRecommendationReasons(
@@ -1511,133 +1167,6 @@ fun FeaturedGymResultCard(
 }
 
 @Composable
-fun FeaturedGymVisual(
-    gym: Gym,
-    matchPercentage: Int,
-    isSaved: Boolean,
-    onSaveClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(174.dp)
-            .background(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.surfaceVariant,
-                        MaterialTheme.colorScheme.primary.copy(
-                            alpha = 0.32f
-                        )
-                    )
-                )
-            )
-    ) {
-        Box(
-            modifier = Modifier
-                .size(170.dp)
-                .offset(
-                    x = 210.dp,
-                    y = (-45).dp
-                )
-                .clip(CircleShape)
-                .background(
-                    MaterialTheme.colorScheme.surface.copy(
-                        alpha = 0.24f
-                    )
-                )
-        )
-
-        Box(
-            modifier = Modifier
-                .size(120.dp)
-                .offset(
-                    x = (-35).dp,
-                    y = 95.dp
-                )
-                .clip(CircleShape)
-                .background(
-                    MaterialTheme.colorScheme.primary.copy(
-                        alpha = 0.12f
-                    )
-                )
-        )
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(20.dp)
-        ) {
-            Text(
-                text = "CHALK RECOMMENDS",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = gym.workoutTypes
-                    .take(2)
-                    .joinToString(" • "),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-        }
-
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(16.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(
-                alpha = 0.92f
-            )
-        ) {
-            Text(
-                text = "$matchPercentage% match",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(
-                    horizontal = 13.dp,
-                    vertical = 8.dp
-                )
-            )
-        }
-
-        Surface(
-            onClick = onSaveClick,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(14.dp)
-                .size(42.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(
-                alpha = 0.92f
-            )
-        ) {
-            Box(
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (isSaved) "♥" else "♡",
-                    fontSize = 23.sp,
-                    color = if (isSaved) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun GymStatItem(
     eyebrow: String,
     value: String,
@@ -1692,6 +1221,8 @@ fun CompactGymResultCard(
         Column(
             modifier = Modifier.padding(17.dp)
         ) {
+            GymPhoto(gym, Modifier.fillMaxWidth().height(112.dp).clip(MaterialTheme.shapes.medium))
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top
@@ -1714,20 +1245,7 @@ fun CompactGymResultCard(
                     )
                 }
 
-                IconButton(
-                    onClick = onSaveClick,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Text(
-                        text = if (isSaved) "♥" else "♡",
-                        fontSize = 22.sp,
-                        color = if (isSaved) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
+                BookmarkButton(isSaved, onSaveClick)
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -1908,39 +1426,16 @@ fun GymDetailsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
-                        onClick = onBack,
-                        contentPadding = PaddingValues(
-                            horizontal = 2.dp,
-                            vertical = 6.dp
-                        )
-                    ) {
-                        Text(
-                            text = "←",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
+                    BackButton(onBack)
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    IconButton(
-                        onClick = onSaveClick
-                    ) {
-                        Text(
-                            text = if (isSaved) "♥" else "♡",
-                            fontSize = 25.sp,
-                            color = if (isSaved) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
+                    BookmarkButton(isSaved, onSaveClick)
                 }
             }
 
             item {
+                GymPhoto(gym, Modifier.fillMaxWidth().height(192.dp).clip(MaterialTheme.shapes.large))
                 Spacer(modifier = Modifier.height(18.dp))
 
                 Text(
@@ -2010,6 +1505,10 @@ fun GymDetailsScreen(
                         alpha = 0.7f
                     )
                 )
+            }
+
+            item {
+                GymLocation(gym)
             }
 
             item {
@@ -2091,9 +1590,9 @@ fun GymDetailsScreen(
             ) {
                 Text(
                     text = if (isSaved) {
-                        "Saved to Collection"
+                        "Remove from Saved"
                     } else {
-                        "Save to Collection"
+                        "Save gym"
                     },
                     fontWeight = FontWeight.SemiBold
                 )
@@ -2293,12 +1792,15 @@ private fun buildGymDetailReasons(
 
 @Composable
 fun SavedGymsScreen(
+    onRemove: (Gym) -> Unit,
     gyms: List<Gym>,
     onGymClick: (Gym) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onProfileClick: () -> Unit = {}
 ) {
+    var revealed by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = revealed != null) { revealed = null }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2315,37 +1817,6 @@ fun SavedGymsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "CHALK",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.4.sp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    IconButton(
-                        onClick = onProfileClick,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Person,
-                            contentDescription = "Profile",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(14.dp))
-
                 Text(
                     text = "Saved Gyms",
                     style = MaterialTheme.typography.displayMedium,
@@ -2358,7 +1829,7 @@ fun SavedGymsScreen(
                     text = if (gyms.isEmpty()) {
                         "Your collection is ready when you are."
                     } else {
-                        "${gyms.size} ${if (gyms.size == 1) "place" else "places"} saved for future trips."
+                        "${gyms.size} ${if (gyms.size == 1) "place" else "places"} saved. Swipe left for options."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2374,11 +1845,18 @@ fun SavedGymsScreen(
                     )
                 }
             } else {
-                items(gyms) { gym ->
-                    SavedGymCard(
+                items(gyms, key = { it.name }) { gym ->
+                    SwipeSavedGym(
+                        modifier = Modifier.animateItem(),
                         gym = gym,
+                        open = revealed == gym.name,
+                        reveal = { revealed = if (it) gym.name else null },
+                        onRemove = {
+                            revealed = null
+                            onRemove(gym)
+                        },
                         onClick = {
-                            onGymClick(gym)
+                            if (revealed == null) onGymClick(gym) else revealed = null
                         }
                     )
                 }
@@ -2394,152 +1872,6 @@ fun SavedGymsScreen(
     }
 }
 
-@Composable
-fun SavedGymCard(
-    gym: Gym,
-    onClick: () -> Unit
-) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 1.dp
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(
-                alpha = 0.75f
-            )
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = gym.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-
-                    Spacer(modifier = Modifier.height(5.dp))
-
-                    Text(
-                        text = "${gym.location}  •  ${gym.distanceMiles} mi",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(
-                        alpha = 0.4f
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = 10.dp,
-                            vertical = 6.dp
-                        ),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "★",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        Text(
-                            text = "${gym.rating}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(15.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = if (gym.isOpen) {
-                            "Open now"
-                        } else {
-                            "Currently closed"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (gym.isOpen) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = "$${gym.dayPassPrice} day pass",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Text(
-                    text = "View details",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            if (gym.workoutTypes.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(15.dp))
-
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(
-                        alpha = 0.55f
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(13.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    gym.workoutTypes
-                        .take(3)
-                        .forEach { workoutType ->
-                            CompactFeaturePill(
-                                text = workoutType
-                            )
-                        }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun CompactFeaturePill(
@@ -2596,7 +1928,7 @@ fun EmptySavedGymsCard(
             Spacer(modifier = Modifier.height(9.dp))
 
             Text(
-                text = "Save places that suit the way you train, then return to them whenever work brings you back.",
+                text = "Tap the bookmark on a gym to keep it here for your next trip.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 21.sp

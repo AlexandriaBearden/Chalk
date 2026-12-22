@@ -1,96 +1,64 @@
 # Chalk
 
-Chalk is a native Android application designed to help travelers locate 
-nearby gyms that match their workout preferences in whatever city they are visiting.
+**Find a gym that fits your workout when you travel.** Chalk is a native Android portfolio app built with Kotlin, Jetpack Compose, Material 3 and Room.
 
-Instead of relying on broad map searches, users can narrow their options based on things such as
-workout types, day-pass availability, and previously saved gyms.
+A traveler with an hour before checkout might need a squat rack, a shower and a day pass under $25. Chalk puts the price, distance and reasons for each recommendation together so the traveler can compare options quickly.
 
-## Overview
+## The Austin demo
 
-Finding a gym while traveling can often mean searching through scatter reviews, websites, and incomplete
-or out-of-date business listings.
+The app uses five fictional gyms and illustrative, AI-generated interiors. All searches use the Austin dataset regardless of the destination entered. Prices, distances, ratings and availability are sample values. The embedded street map works offline. Directions open Google Maps for a named public landmark after confirmation.
 
-Chalk is designed to make that process more intentional by helping the user identify gyms that fit 
-their specific workout needs and/or wants, including: 
+| Welcome | Search | Results |
+| --- | --- | --- |
+| ![Chalk welcome screen](screenshots/chalk-landing.png) | ![Workout and amenity choices](screenshots/chalk-home.png) | ![Featured gym with match reasons](screenshots/chalk-gym-results.png) |
 
-- Strength Training
-- Pilates
-- Group Fitness Sessions
-- Day-Pass Availability
-- Previously Saved Locations
+| Map | Gym details | Profile |
+| --- | --- | --- |
+| ![Filtered map pins](screenshots/chalk-map.png) | ![Gym details and landmark directions](screenshots/chalk-gym-details.png) | ![Training preferences](screenshots/chalk-profile.png) |
 
-The application prioritizes a focused, traveler-friendly experience rather than functioning as a general-
-purpose directory.
+| Saved | Swipe left | Undo |
+| --- | --- | --- |
+| ![Saved gym card](screenshots/chalk-saved-gyms.png) | ![Trash button revealed](screenshots/chalk-swipe.png) | ![Undo a removal](screenshots/chalk-undo.png) |
 
-## Current Features
+These images are Android 15 test renders of the Compose UI using a 412 × 892 dp viewport.
 
-- Selected Workout Preferences
-- Browse Matching Gym Results, organized in "Best Match" hierarchy
-- View Gym Details and Amenities
-- Save and Unsave Gyms
-- View previously saved gyms
-- Navigate between application screens via Jetpack Compose
-- Responsive UI, using Compose state management
+## Try the demo
 
-## Screenshots
+1. Tap **Get Started** and open **Profile**. Select Strength, Showers and a $25 day-pass limit.
+2. Return to **Search**, enter Austin and tap **Find gyms**. Open Iron House Fitness to see the match details.
+3. Save the gym. Go back and switch to **Map** to inspect the neighborhood. **Directions** previews the landmark before leaving Chalk.
+4. Return to Search and open **Saved**. Swipe left on the card, tap the trash can and tap **Undo** to bring it back.
 
-### Landing Screen 
+## How recommendations work
 
-![Chalk Landing Screen](screenshots/chalk-landing.png)
+The budget and radius exclude gyms over either limit. Every selected must-have is required. A gym must offer at least one selected workout when the workout list is nonempty. The remaining gyms are sorted by number of matches, then by higher rating and shorter distance. Both the list and map use these results.
 
-### Home Screen/Workout Preferences 
+## Code guide
 
-![Chalk Home Screen](screenshots/chalk-home.png)
+| Component | Responsibility |
+| --- | --- |
+| MainActivity.kt | Screen navigation, demo records and shared UI state |
+| Gym.kt and TrainingProfile.kt | Ranking, limits and local preference storage |
+| ChalkDatabase.kt and SavedGymDao.kt | Room database and reactive saved-gym queries |
+| GymMap.kt and AustinArea.kt | Local map, neighborhood pins and directions links |
+| ChalkComponents.kt and SwipeSavedGym.kt | Screen transitions, bookmark actions and undo |
 
-### Gym Results 
+Profile settings persist in SharedPreferences. Search edits apply to the current search. Saved gyms persist in Room and remain accessible when filters change.
 
-![Chalk Results Screen](screenshots/chalk-gym-results.png)
+## Run locally
 
-### Gym Details
+Use Android Studio with Android SDK 36, JDK 17 or 21 and a device or emulator running Android 8.0 or later. Open the repository root, sync Gradle and run the app module. No account or Maps API key is required. The first build and Robolectric test run need internet access for dependencies.
 
-![Chalk Gym Details](screenshots/chalk-gym-details.png)
+On Windows, run the following from the repository root.
 
-### Saved Gyms
+~~~powershell
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+~~~
 
-![Chalk Saved Gyms](screenshots/chalk-saved-gyms.png)
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Tests cover ranking, budget and radius limits, map destinations, profile persistence, swipe removal and undo.
 
-## Technology 
+## Map data and future work
 
-- Kotlin
-- Jetpack Compose
-- Material 3
-- Android Studio
-- Gradle
-- Git/GitHub
+The Austin basemap uses U.S. Census Bureau 2024 TIGER/Line data for Travis County, Texas ([roads](https://www2.census.gov/geo/tiger/TIGER2024/ROADS/tl_2024_48453_roads.zip) and [area water](https://www2.census.gov/geo/tiger/TIGER2024/AREAWATER/tl_2024_48453_areawater.zip)).
 
-### Architecture
-
-Chalk currently uses a Compose-based interface with screen level 
-state management and mock data. 
-
-The application is being developed incrementally, beginning with primary user flows 
-before introducing external services and persistent storage. This approach 
-allows the interaction design and recommendation experience to be validated 
-before adding infrastructure complexity.
-
-## Planned Development
-
-The future of Chalk includes: 
-
-- Google Places API integration
-- Location-based gym discovery
-- Persistent saved gyms
-- More detailed filtering
-- Higher ranking for previously saved gyms
-- Alternative recommendations when a saved gym no longer matches the user's needs
-- Notifications/alerts when gym details or day-pass availability changes
-
-## Product Direction
-
-Chalk is intended for travelers who care about maintaining a specific workout routine while
-away from home and those looking to try something new in a city that may be mostly unknown to them.
-
-The long-term goal is to provide recommendations that reflect both the user's current workout requirements 
-and their previous gym preferences, creating a more useful experience than simply submitting a generic
-nearby search.
+Future work includes live place search, verified gym amenities and day-pass availability, directions to verified business addresses, and optional ranking based on saved gyms.
